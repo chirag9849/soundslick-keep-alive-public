@@ -1,0 +1,49 @@
+﻿# keys and secrets
+*.key
+*.pem
+*.jks
+*.keystore
+key.properties
+secrets*.toml
+!secrets*.example.toml
+*token*.json
+*client_secret*.json
+.env
+.env.*
+!.env.example
+
+# personal data and logs
+log.txt
+*.log
+notes/
+vault/
+recordings/
+downloads/
+reports/
+*.db
+*.sqlite
+COST-REPORT*
+
+# build output (the exes are release attachments)
+build/
+dist/
+out/
+obj/
+bin/
+*.apk
+*.zip
+*.exe
+*.crx
+__pycache__/
+*.pyc
+
+# re-downloadable
+.venv/
+venv/
+node_modules/
+models/
+.wrangler/
+
+# backups and local settings
+*.bak*
+.claude/settings.local.json
