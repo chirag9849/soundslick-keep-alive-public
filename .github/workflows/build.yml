@@ -1,0 +1,95 @@
+# Builds the app on a clean Windows machine, with the same build.ps1 a person runs by hand,
+# and keeps the two exes as a download on the run's page.
+# When a release is published, it also builds the release download from that release's tag,
+# so the exe in SoundSlickKeepAlive.zip is provably built from the public source:
+# the release notes name the commit and the SHA-256, and GitHub keeps a signed build record
+# that anyone can check with `gh attestation verify SoundSlickKeepAlive.zip --repo <owner>/<repo>`.
+# It runs only in the public copy of this repo. In a private repo the jobs are skipped,
+# so they use no paid Actions minutes.
+name: build
+
+on:
+  push:
+    paths: [SoundSlickKeepAlive.cs, build.ps1, ".github/workflows/build.yml"]
+  pull_request:
+    paths: [SoundSlickKeepAlive.cs, build.ps1, ".github/workflows/build.yml"]
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: ${{ !github.event.repository.private && github.event_name != 'release' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the background app and the console app
+        shell: powershell
+        run: |
+          .\build.ps1
+          .\build.ps1 -Console
+      - name: Check the exe's name and version
+        shell: powershell
+        run: |
+          $v = (Get-Item .\dist\SoundSlickKeepAlive.exe).VersionInfo
+          Write-Host "$($v.ProductName) $($v.ProductVersion) (file version $($v.FileVersion))"
+          if ($v.FileVersion -eq "0.0.0.0" -or -not $v.ProductName) { throw "the exe has no name or version" }
+      - name: Run --status (a build server may have no audio service, so this step only reports)
+        continue-on-error: true
+        shell: powershell
+        run: |
+          .\dist\SoundSlickKeepAlive-console.exe --status
+          if ($LASTEXITCODE -ne 0) { throw "--status exited with $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundSlickKeepAlive
+          path: dist/*.exe
+
+  release:
+    # Builds the release download from the release's own tag and attaches it to the release.
+    if: ${{ !github.event.repository.private && github.event_name == 'release' }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the background app
+        shell: powershell
+        run: .\build.ps1
+      - name: Check the exe's version matches the release tag
+        shell: powershell
+        run: |
+          $v = (Get-Item .\dist\SoundSlickKeepAlive.exe).VersionInfo.ProductVersion
+          if ("v$v" -ne $env:TAG) { throw "the exe says $v but the release tag is $env:TAG" }
+      - name: Make SoundSlickKeepAlive.zip (the exe, README.md and LICENSE)
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Compress-Archive -Path .\dist\SoundSlickKeepAlive.exe, .\README.md, .\LICENSE -DestinationPath .\release\SoundSlickKeepAlive.zip
+          $sum = (Get-FileHash .\release\SoundSlickKeepAlive.zip -Algorithm SHA256).Hash.ToLower()
+          "$sum  SoundSlickKeepAlive.zip" | Set-Content -Encoding ascii .\release\SHA256SUMS.txt
+          Get-Content .\release\SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/SoundSlickKeepAlive.zip
+      - name: Attach the zip to the release and name the commit it was built from
+        shell: powershell
+        run: |
+          gh release upload $env:TAG .\release\SoundSlickKeepAlive.zip .\release\SHA256SUMS.txt --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "upload failed" }
+          $sum = (Get-Content .\release\SHA256SUMS.txt).Split(" ")[0]
+          $body = (gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json body --jq .body) -join "`n"
+          $line = "Built by GitHub Actions from commit $env:GITHUB_SHA (run $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID). SoundSlickKeepAlive.zip SHA-256: $sum"
+          if ($body -notmatch [regex]::Escape($env:GITHUB_SHA)) {
+            "$body`n`n$line" | Set-Content -Encoding utf8 notes.md
+            gh release edit $env:TAG --notes-file notes.md --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw "could not update the release notes" }
+          }

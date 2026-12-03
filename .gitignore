@@ -1,4 +1,4 @@
-﻿# keys and secrets
+# keys and secrets
 *.key
 *.pem
 *.jks
